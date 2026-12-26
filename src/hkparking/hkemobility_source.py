@@ -65,22 +65,44 @@ class Scripts(HTMLParser):
             self.modern_scripts.append(src)
 
 
+_IDENT = r"[A-Za-z_$][\w$]*"
+
+
 def signing_key_from_bundle(bundle):
-    """Fail closed if the audited public client contract changes."""
+    """Fail closed if the audited public client contract changes.
+
+    Minified local names (the ref factory, version/build refs, and the
+    define-property helper) change on every bundle rebuild, so those are
+    matched by shape with backreferences; property names, string literals
+    and the version/build values must still match exactly.
+    """
     required = (
         'headers["X-Requested-With"]=this.generateDynamicToken()',
-        "HmacSHA256(s,this.SECRET_KEY)",
         'getFullYear().toString()',
         'getMonth()+1',
         'getDate()',
         'Math.floor(1e5+Math.random()*9e5)',
         'mapLayerUrl:"/api/drss/layer/map"',
-        'c6=$("1.0.0"),u6=$(1)',
-        'TZ={version:c6.value,build:u6.value}',
     )
-    if not all(fragment in bundle for fragment in required):
+    version = re.search(
+        rf'(?<![\w$])({_IDENT})=({_IDENT})\("1\.0\.0"\),({_IDENT})=\2\(1\)', bundle
+    )
+    version_object = (
+        version is not None
+        and re.search(
+            rf"\{{version:{re.escape(version.group(1))}\.value,"
+            rf"build:{re.escape(version.group(3))}\.value\}}",
+            bundle,
+        )
+        is not None
+    )
+    if (
+        not all(fragment in bundle for fragment in required)
+        or not re.search(rf"HmacSHA256\({_IDENT},this\.SECRET_KEY\)", bundle)
+        or not version_object
+    ):
         raise ProbeError("The public miniapp signing or version contract changed")
-    matches = re.findall(r'rr\(this,"SECRET_KEY",("(?:[^"\\]|\\.)*")\)', bundle)
+    matches = re.findall(rf'{_IDENT}\(this,"SECRET_KEY",("(?:[^"\\]|\\.)*")\)', bundle)
     if len(matches) != 1:
         raise ProbeError("The public miniapp signing key contract is ambiguous")
     key = json.loads(matches[0])
