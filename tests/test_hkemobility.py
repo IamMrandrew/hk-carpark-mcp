@@ -70,6 +70,43 @@ def test_changed_contract_fails_closed():
         signing_key_from_bundle("new contract")
 
 
+def synthetic_bundle(ref="V", version_var="Eg", build_var="Pg", define="Yt",
+                     version="1.0.0", build="1", key='"synthetic-key"'):
+    return (
+        'headers["X-Requested-With"]=this.generateDynamicToken();'
+        "HmacSHA256(s,this.SECRET_KEY);"
+        "getFullYear().toString();getMonth()+1;getDate();"
+        "Math.floor(1e5+Math.random()*9e5);"
+        'mapLayerUrl:"/api/drss/layer/map";'
+        f'{version_var}={ref}("{version}"),{build_var}={ref}({build});'
+        f"CY={{version:{version_var}.value,build:{build_var}.value}};"
+        f'{define}(this,"SECRET_KEY",{key});'
+    )
+
+
+@pytest.mark.parametrize("names", [
+    {},  # current minified names
+    {"ref": "$", "version_var": "c6", "build_var": "u6", "define": "rr"},  # previous build
+    {"ref": "aB", "version_var": "x9", "build_var": "_y", "define": "Zz"},
+])
+def test_signing_key_survives_minifier_renames(names):
+    assert signing_key_from_bundle(synthetic_bundle(**names)) == b"synthetic-key"
+
+
+@pytest.mark.parametrize("bundle", [
+    synthetic_bundle(version="2.0.0"),
+    synthetic_bundle(build="2"),
+    synthetic_bundle() + synthetic_bundle(),  # ambiguous: two key definitions
+    synthetic_bundle(key='""'),  # invalid: empty key
+    synthetic_bundle().replace("HmacSHA256(s,this.SECRET_KEY)", "HmacSHA256(s,this.OTHER)"),
+    # version object referencing different refs than the 1.0.0/1 definitions
+    synthetic_bundle().replace("version:Eg.value", "version:Qq.value"),
+])
+def test_signing_key_rejects_changed_or_ambiguous_contract(bundle):
+    with pytest.raises(ProbeError):
+        signing_key_from_bundle(bundle)
+
+
 def test_official_conflict_and_broadened_ids(monkeypatch):
     row = {"epark_id": "TDC327P1", "current_vacancy_count": 99, "flags": [], "vacancy_state": "COUNT"}
     monkeypatch.setattr("hkparking.hkemobility.run", lambda _: {"normalized": {"wfs": [row]}})
